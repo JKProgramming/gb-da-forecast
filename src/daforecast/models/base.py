@@ -40,3 +40,10 @@ def blend(main, other, weight):
     """`main` with a share `weight` of `other` mixed into P50. P10 and P90 move by the same amount as P50,
     so the band keeps its width. Both are forecasts for the same hours."""
     return main.add(weight * (other["p50"] - main["p50"]), axis=0)
+
+
+def night_mix(main, other, rows, cfg):
+    """`blend` for the first night_mix_hours hours of each delivery day only; later hours are `main` as it is.
+    `rows` are the feature rows of the same hours, for how far into its day each one is."""
+    early = rows["hours_in"] < cfg["night_mix_hours"]
+    return blend(main, other, cfg["night_mix_weight"] * early)

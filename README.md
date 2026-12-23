@@ -20,7 +20,7 @@ MAE and bias are in GBP/MWh. "vs naive" is MAE divided by the naive model's MAE.
 
 This table and the analyses below were made with the 09:00 cut-off. At the 09:10 cut-off, which is the default now, the main model scores an MAE of 11.94 on the same 274 days, with no other row moving by more than 0.3 (`gbm_ratio` 12.02, `gbm_change` 12.99, `gbm_level` 13.74, `lasso` 14.56, `similar_days` and `naive` unchanged). Why it moves at all is under [The cut-off](#the-cut-off).
 
-On the last day I added five inputs for the start of the delivery day: the last prices of the day before, for the first six hours, and a night trend from them, for the first eight ([The end of the day before](#the-end-of-the-day-before)). With them the main model scores an MAE of 11.61 on the same 274 days at the 09:10 cut-off, against 11.94 without them (0.41 of naive, bias -0.44, rank 0.90, coverage 0.81). That is what `daforecast backtest` gives now, and every row is in [docs/results_latest.csv](docs/results_latest.csv). The other tables and charts in this README, and the notebook's outputs, were made before those five inputs went in.
+On the last day I worked on the start of the delivery day. The model got five inputs: the last prices of the day before, for the first six hours, and a night trend from them, for the first eight ([The end of the day before](#the-end-of-the-day-before)). And the P50 of the first four hours now takes a quarter from a second model that rolls on from yesterday's last price ([Matched days and the night mix](#matched-days-and-the-night-mix)). With both the main model scores an MAE of 11.51 on the same 274 days at the 09:10 cut-off, against 11.94 before (0.40 of naive, bias -0.55, rank 0.90, coverage 0.82). That is what `daforecast backtest` gives now, and every row is in [docs/results_latest.csv](docs/results_latest.csv). The other tables and charts in this README, and the notebook's outputs, were made before that work went in.
 
 Nine months is a short window. My history starts in January 2024 and each fit uses two years, so every fit has its full 730 days only from January 2026. As a check I started the same backtest a year earlier, on 23 March 2025, with 15 months of training at first. At the 09:10 cut-off, over 638 delivery days:
 
@@ -52,7 +52,7 @@ source .venv/bin/activate              # Windows: .venv\Scripts\activate
 pip install -r requirements.txt        # the exact versions I ran
 pip install -e . --no-deps
 
-pytest                                 # 106 tests, no internet needed, about twenty seconds
+pytest                                 # 110 tests, no internet needed, about twenty seconds
 daforecast fetch                       # downloads three years of inputs into data/cache
 daforecast backtest                    # trains and scores every model, writes outputs/
 daforecast predict --date 2026-12-23   # the forecast for one delivery day
@@ -328,6 +328,50 @@ The gain is at night. On the 2025 days the error in the hours from 23:00 to 06:5
 
 **What it does not fix.** For 24 December (run after the result, from inputs as they stood at the cut-off, and one day only) the forecast for the 23:00 hour went from 100 to 70, against a result of 17, and the average miss over the first six hours from 68 to 35. The trees shrink a step that large: the night trend's own figure for 23:00 was 29. From 05:00 to 13:00 the forecast is still GBP 33 to 47 too high. Nothing known at the cut-off pointed down for that morning: residual demand was no lower than on the day before, and the day before had cleared at about the cost of gas.
 
+### Matched days and the night mix
+
+The five inputs above tell the trees where yesterday ended, and the trees still shrink a large step. So the first hours also take a share of a plainer forecast that starts from yesterday's last price outright. `matched_days` finds past days that looked like this one and rolls their price profile on from that last price:
+
+```
+for each delivery day, two hourly curves from the cut-off inputs:
+    wind share   = (transmission + embedded wind forecast) / demand forecast
+    solar share  = embedded solar forecast / demand forecast
+and one number: the last price of the day before over its fuel cost
+
+distance to a past day = for each curve, the gap in its day average + the gap in its shape (curve minus its average),
+                         plus the gap in the last price; every part is scaled so that each counts about the same
+matched days   = the 10 closest days in the training window
+profile        = the median of what they cleared at over their own fuel cost, hour by hour
+step           = this day's last price - the matched days' median last price          (both over fuel cost)
+matched price  = (profile + step x exp(-(hours into the day + 1) / 4)) x clean_ref
+```
+
+The step is what makes the day start next to where yesterday ended. Over 1,072 nights the 23:00 price was within GBP 10 of the hour before it on 73% of nights and within GBP 20 on 91%.
+
+On its own it is not as good as the trees: 15.45 against 11.61 on the nine-month backtest (18.70 for `similar_days`). What it adds is the start of the day. **The night mix** puts a quarter of it into the P50 of the first four hours of each delivery day (`night_mix_weight`, `night_mix_hours`), and moves P10 and P90 by the same amount. I fixed those two numbers on the nine-month days and then checked them once on the 252 days of 2025 that had not chosen anything:
+
+| Days | Trees alone | With the night mix | t | First four hours |
+|---|---|---|---|---|
+| 252 days, 23 March to 29 November 2025 | 6.86 | 6.81 | -3.4, better on 61% of the days | 5.19 to 4.89 |
+| The nine-month backtest, 274 days | 11.61 | 11.51 | -4.6, better on 60% of the days | 8.11 to 7.50 |
+
+The gain is small. A larger share does not hold: at night the matched days alone are a little worse than the trees, so past about a third the mix starts to cost. In the backtest table the main forecast with the mix is `gbm` and the trees without it are `gbm_trees`.
+
+**What the days are matched on.** I started from a third curve, planned inertia: the gas, nuclear and must-run plant expected to run, each times a constant, which is flat while gas sits at its floor and moves as gas comes on and off. It made the matched days a little better on their own and made no difference to the mix, so it is left out. So did the choice between the other curves. Nearly all of the gain is the roll from the last price:
+
+| Matched on, with the last price | Matched days alone, 2025 days | Mix, 2025 days | Matched days alone, nine months | Mix, nine months |
+|---|---|---|---|---|
+| Wind share and solar share (as built) | 9.71 | 6.814 | 15.45 | 11.487 |
+| The same and planned inertia | 9.55 | 6.816 | 15.08 | 11.488 |
+| Planned inertia only | 11.16 | 6.819 | 16.68 | 11.466 |
+| Wind share only | 10.95 | 6.819 | 17.11 | 11.482 |
+
+The trees alone score 6.863 and 11.587 on those two sets (the nine-month runs here are on the trees before the night trend went in). With inertia against without, the mix differs by 0.002 on both (t = +0.3 and +0.2).
+
+**Picking the best model for each hour.** I also tried letting each hour of the day, or each four-hour block, take whichever forecast had the lowest error so far: the main model, its two parts, the matched days or a mix. Chosen with hindsight on the nine months that gives 11.31 against 11.48 for the main model on the same 270 days. Chosen each week from the earlier weeks only, which is the version that could be run live, it gives 11.51 to 11.95, worse than the main model every way I cut it. The main model is best or level in nearly every hour, so which model wins an hour is mostly chance and does not repeat. I left it out.
+
+**For 24 December** (run after the result, from inputs as they stood at the cut-off, one day): the matched days gave 25, 33, 31 and 22 for the four hours from 23:00, against results of 17, 22, 17 and 15, where the trees gave 70, 59, 54 and 43. With a quarter of it mixed in, the forecast for those hours is 59, 52, 48 and 38, and the average miss over the day goes from 29.1 to 27.9. That is closer and still far too high. A larger share would have helped on this day and costs on the others.
+
 ### The target
 
 The tree models do not learn the price. They learn the price divided by `clean_ref`, the clean cost of a 50% efficient CCGT, and multiply back afterwards. When gas doubles, the target barely moves, so the trees never have to predict a price level they have not seen. Gas went from about GBP 29/MWh in 2024 to GBP 49 in 2026, so this matters here.
@@ -340,15 +384,17 @@ That fixes gas but not scarcity. Trees cannot forecast a ratio above anything in
 |---|---|---|
 | `naive` | The same hour yesterday. For Saturday, Sunday and Monday, the same hour a week ago | The number any model has to beat |
 | `similar_days` | The 15 past days most like the forecast day in gas need and renewable output by four-hour block, gas cost, and working day or not. Each hour is the median of what those days cleared at over their own stack cost, times the stack cost at tomorrow's position | The cross-check a trader does by eye, with nothing fitted. It is printed beside every live forecast |
+| `matched_days` | The 10 past days closest in the hourly shape and level of wind share and solar share, and in the last price of the day before. Each hour is the median of what they cleared at over their own fuel cost, rolled on from the last price of the day before | A second cross-check, and the source of the night mix |
 | `lasso` | One Lasso regression per hour of the day | A benchmark with coefficients you can read. If trees cannot beat it, they are not worth the complexity |
 | `gbm_ratio` | LightGBM with a quantile loss, fitted three times (P10, P50, P90), one model across all hours, on price over fuel cost | First half of the main model |
 | `gbm_change` | The same trees on the change in that ratio from yesterday | Second half of the main model |
-| `gbm` | The mean of `gbm_ratio` and `gbm_change` | **The main model** |
+| `gbm_trees` | The mean of `gbm_ratio` and `gbm_change` | The main model before the night mix |
+| `gbm` | `gbm_trees`, with a quarter of `matched_days` mixed into the P50 of the first four hours of each delivery day | **The main model** |
 | `gbm_level` | The same trees on the raw price | Tests the ratio target |
 
 The number of trees is set by early stopping on the newest 60 days of each training window, then the model is refitted on the whole window.
 
-The table is for the default setting. With `extra_trees_weight` above 0, `gbm` becomes 75% of the mean above plus 25% of an Extra-Trees forest, the plain mean is reported as `gbm_boosted`, and the forest as `extra_trees`. See [A second kind of tree](#a-second-kind-of-tree-optional).
+The table is for the default setting. With `night_mix_weight: 0` there is no mix and the trees themselves are `gbm`. With `extra_trees_weight` above 0, `gbm_trees` becomes 75% of the mean above plus 25% of an Extra-Trees forest, the plain mean is reported as `gbm_boosted`, and the forest as `extra_trees`. See [A second kind of tree](#a-second-kind-of-tree-optional).
 
 **The band.** Quantile trees are too confident on days they have not seen. Each fit therefore also measures, on those same 60 held-back days, how far both ends of the band have to move out for 80% of the prices to fall inside, and moves P10 down and P90 up by that one amount. Over the backtest 82% of prices fell inside the main model's band, against a target of 80%: 10% below P10 and 8% above P90. Before the widening it was 75%.
 
@@ -362,6 +408,7 @@ The table is for the default setting. With `extra_trees_weight` above 0, `gbm` b
 | Neighbours | Their weather, yesterday's prices and a forecast of tomorrow's | GB prices are tied to the continent through the cables, and the continental result is not known at the GB gate. Together these were the largest gain of anything I tried |
 | Recent pricing | What hours with the same residual demand cleared at over the last 14 days, as an input | The discount in surplus hours and the premium in tight ones drift from month to month, and two years of training averages over that. It was the one idea that held up out of those I tried for pricing parts of the day differently |
 | The end of the day before | The last prices of the day before and a night trend from them, for the first hours of the delivery day only | The day starts one hour after the last price already known, and the same hour yesterday is a full day away. Given to every hour the last prices made midday worse on the held-back check |
+| Night mix | A quarter of the matched days in the P50 of the first four hours | The matched days start next to yesterday's last price and the trees shrink a large step. A bigger share, an inertia curve in the match, or picking the best model hour by hour, did not hold up |
 | Capacity auctions | An optional switch, off by default | The results of three cables' morning auctions take the error from 11.86 to 11.05 (all six at 09:10: 10.45 against 11.94), but they need a key, and I have not proven that ENTSO-E shows them by the time in `capacity_result_time` every day |
 | Second kind of tree | An optional switch, off by default: 25% Extra-Trees in the main forecast | It lowered the error on the 240 days I chose on and on a held-back check, by about 2%. I tried it after the other analyses were done, and every other number here is without it |
 | Model | Gradient-boosted trees, quantile loss, two targets averaged | The price behaves differently in surplus, gas and scarcity hours. Trees pick that up, cope with gaps in the inputs, and give a band. The second target is there for spike days |
@@ -670,7 +717,7 @@ The gain I would rely on is the one on the weeks that played no part in picking 
 
 ## Conclusion, and what I want to look at next
 
-The forecast does what the brief asks: 24 hourly prices with a band, made ten minutes before the gate, from open data, with one command. Over nine months of walk-forward testing its P50 is out by GBP 11.61/MWh on average against the N2EX price, which is 40% of the naive forecast's error (11.94 and 42% before the last day's inputs for the start of the day). It puts the hours of a day in the right order (rank correlation 0.90) and its P10 to P90 band holds 81% of prices against a target of 80%.
+The forecast does what the brief asks: 24 hourly prices with a band, made ten minutes before the gate, from open data, with one command. Over nine months of walk-forward testing its P50 is out by GBP 11.51/MWh on average against the N2EX price, which is 40% of the naive forecast's error (11.94 and 42% before the last day's work on the start of the day). It puts the hours of a day in the right order (rank correlation 0.90) and its P10 to P90 band holds 82% of prices against a target of 80%.
 
 Three things I took from building it:
 
@@ -704,7 +751,8 @@ src/daforecast/
     anomaly.py              renewable anomaly against seasonal norms, cold and still next door
     neighbours.py           the forecast of the neighbours' day-ahead price
     nightpath.py            the night trend from the last price of the day before
-    models/                 naive, similar days, lasso, gbm, extra-trees (optional), and the target scaling
+    models/                 naive, similar days, matched days, lasso, gbm, extra-trees (optional), the target scaling
+                            and the mixing of forecasts
     backtest.py             walk-forward loop
     metrics.py              accuracy, shape, band
     plots.py                the charts
@@ -712,7 +760,7 @@ src/daforecast/
     predict.py              one delivery day, live or past
     checks.py               clock checks and the neighbours table, on the real data
     cli.py                  daforecast fetch | backtest | predict | compare
-tests/                      106 tests on made-up data: leakage, clock changes, stack, fuel, models, night trend, capacity, report, failed downloads
+tests/                      110 tests on made-up data: leakage, clock changes, stack, fuel, models, night trend, matched days, capacity, report, failed downloads
 notebooks/walkthrough.ipynb the walk through, with outputs
 notebooks/walkthrough.html  the same walk through as a page, for reading without Jupyter
 tools/make_fuel_csv.py      builds a fuel price file from your own downloads
@@ -721,11 +769,12 @@ docs/                       charts, the two results tables shown above and the l
 
 ## Tests
 
-`pytest` runs 106 tests in about twenty seconds without touching the internet. They run on a small made-up data set in the same shape as the real sources. Every forecast feed in it has an extra run, published after the cut-off, that carries the value 99,999. If that value ever reaches a feature, a test fails.
+`pytest` runs 110 tests in about twenty seconds without touching the internet. They run on a small made-up data set in the same shape as the real sources. Every forecast feed in it has an extra run, published after the cut-off, that carries the value 99,999. If that value ever reaches a feature, a test fails.
 
 - **Leakage:** a late revision is ignored, the latest run before the cut-off wins, the audit catches a late input, the neighbours' prices used are yesterday's, recent pricing reads only earlier delivery days, the last prices of the day before are the hour before the day starts and nothing later (on the clock-change days too), and the features for a day do not change when everything after its cut-off is scrambled.
 - **Clock changes:** delivery days have 23, 24 and 25 hours in the right places, look-backs land on the same clock hour of the previous day, and a plain 24-hour shift is shown to leak on the 25-hour day.
 - **Night trend:** the usual move is the median of its own wind band, a band seen on too few nights takes the move of all bands, the anchor is the last price plus the move over fuel cost, and it does not change when the prices being forecast do.
+- **Matched days:** there is a price for every hour of a 25-hour day, the prices being forecast never reach the match, a lower last price moves the first hour fully and later hours less, and the night mix moves the first hours of each day only and keeps the band's width.
 - **Stack:** marginal cost rises with utilisation and with gas, the regimes sit where the config says, and two values are checked by hand.
 - **Capacity auctions:** an hour ENTSO-E leaves out repeats the one before, a 25-hour day is read whole, the key is never quoted in an error, at a 09:00 cut-off only the three early cables reach the features and at 09:10 all six do, the default cut-off is 09:10, a run published at 09:05 is used and one at 09:11 is not, the capacity inputs for a day do not change when everything after its cut-off is scrambled, the trees see them only when the switch is on, and a missing cable is counted.
 - **Fuel and models:** your own price file replaces only the columns it has, every model returns one row per hour, the band widening puts the right share of prices inside and the band stays in order, each target scaling undoes itself, the Extra-Trees blend moves P50 by its weight and keeps the band (and is off in `config.yaml`), similar days are the same kind of day, come from the past and cope with a hole in the data, and the neighbours' forecast for a training day never sees that day's price.

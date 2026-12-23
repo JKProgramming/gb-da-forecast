@@ -7,7 +7,8 @@ from .backtest import fitted_inputs
 from .data import target
 from .data.sources import load_sources
 from .features import build_features, cables_in_time, complete_days
-from .models import MAIN_TARGETS, ExtraTreesModel, GBMQuantileModel, NaiveModel, SimilarDaysModel, average, blend
+from .models import (MAIN_TARGETS, ExtraTreesModel, GBMQuantileModel, MatchedDaysModel, NaiveModel, SimilarDaysModel,
+                     average, blend, night_mix)
 from .timeutil import UK_TZ, cutoff_utc, delivery_hours
 
 # feed: (audit column, hours before the cut-off after which it counts as stale)
@@ -47,7 +48,8 @@ def predict_day(day, cfg, src=None):
     cross-checks, and the regime, stack cost and renewable anomaly behind them.
 
     Trains on the train_window_days before `day` (under a minute). The band is the mean of two tree
-    models, one on the price over fuel cost and one on its change from yesterday. Inputs are what was
+    models, one on the price over fuel cost and one on its change from yesterday, with a share of the
+    matched days mixed into the first hours of the day. Inputs are what was
     public at the cut-off, so a past day gives the forecast made then. A late feed does not stop the
     run: the last run of it is used and a warning names it. Nor does a download that fails: the copy
     in data/cache is used. The demand run and yesterday's auction result must be there.
@@ -76,6 +78,8 @@ def predict_day(day, cfg, src=None):
     out = average(views)[["p10", "p50", "p90"]]
     if cfg["extra_trees_weight"] > 0:
         out = blend(out, ExtraTreesModel(cfg).fit(train).predict(rows), cfg["extra_trees_weight"])
+    if cfg["night_mix_weight"] > 0:
+        out = night_mix(out, MatchedDaysModel(cfg).fit(train).predict(rows), rows, cfg)
     out["naive"] = NaiveModel().predict(rows)["p50"]
     out["similar_days"] = SimilarDaysModel(cfg).fit(train).predict(rows)["p50"]
     out["regime"] = rows["regime"]

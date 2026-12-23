@@ -15,15 +15,17 @@ from .config import load_config
 from .data.sources import load_sources
 from .features import build_features
 from .metrics import mae_by, mae_by_price_level, score_all, worst_days
-from .models import MAIN_TARGETS, ExtraTreesModel, GBMQuantileModel, LassoModel, NaiveModel, SimilarDaysModel
+from .models import (MAIN_TARGETS, ExtraTreesModel, GBMQuantileModel, LassoModel, MatchedDaysModel, NaiveModel,
+                     SimilarDaysModel)
 from .plots import save_all, save_day
 from .predict import compare_day, predict_day
 from .report import backtest_page, compare_text, day_page, forecast_text, scores_text, show
 from .timeutil import UK_TZ, cutoff_utc
 
 
-MAIN = "gbm"        # name of the main forecast: the mean of the boosted trees fitted to MAIN_TARGETS,
-                    # with a share of Extra-Trees mixed in when extra_trees_weight is above 0
+MAIN = "gbm"        # name of the main forecast: the mean of the boosted trees fitted to MAIN_TARGETS, with a share
+                    # of Extra-Trees mixed in when extra_trees_weight is above 0, and a share of the matched days
+                    # mixed into the first hours of each day when night_mix_weight is above 0
 
 
 def all_models(cfg):
@@ -31,6 +33,7 @@ def all_models(cfg):
     models = {
         "naive": NaiveModel,
         "similar_days": lambda: SimilarDaysModel(cfg),
+        "matched_days": lambda: MatchedDaysModel(cfg),
         "lasso": lambda: LassoModel(cfg),
         "gbm_ratio": lambda: GBMQuantileModel(cfg, "ratio"),
         "gbm_change": lambda: GBMQuantileModel(cfg, "change"),
@@ -47,13 +50,16 @@ def backtest(cfg):
     out_dir.mkdir(exist_ok=True)
     features = build_features(load_sources(cfg), cfg)
     print("Walk-forward backtest: one line for each retrain")
-    averages = {MAIN: ["gbm_" + target_mode for target_mode in MAIN_TARGETS]}
-    blends = None
+    # each step that is switched on takes the name of the main forecast, and the step before keeps its own
+    trees = ["gbm_" + target_mode for target_mode in MAIN_TARGETS]
+    mixed = cfg["night_mix_weight"] > 0
+    before_mix = "gbm_trees" if mixed else MAIN
+    averages, blends = {before_mix: trees}, None
     if cfg["extra_trees_weight"] > 0:
-        # the plain mean keeps its own name and the main forecast becomes the blend
-        averages = {"gbm_boosted": averages[MAIN]}
-        blends = {MAIN: ("gbm_boosted", "extra_trees", cfg["extra_trees_weight"])}
-    predictions = run_backtest(features, cfg, all_models(cfg), averages, blends)
+        averages = {"gbm_boosted": trees}
+        blends = {before_mix: ("gbm_boosted", "extra_trees", cfg["extra_trees_weight"])}
+    night_mixes = {MAIN: ("gbm_trees", "matched_days")} if mixed else None
+    predictions = run_backtest(features, cfg, all_models(cfg), averages, blends, night_mixes)
     predictions.to_parquet(out_dir / "predictions.parquet", index=False)
 
     scores = score_all(predictions)

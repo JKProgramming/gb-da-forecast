@@ -179,8 +179,9 @@ def add_end_of_day_before(x, src, cfg):
     fell over the final three hours. They are filled for the first last_price_hours hours of D and empty
     after that, where they no longer say anything the other inputs do not.
 
-    last_price (the final hour, GBP/MWh) and hours_in (hours since D started) are kept for the night trend
-    in nightpath.py. They are not model inputs themselves.
+    last_price (the final hour, GBP/MWh), last_cost (its clean_ref) and hours_in (hours since D started) are
+    kept for the night trend in nightpath.py and the matched days in models/matched.py. They are not inputs
+    of the tree models themselves.
     """
     start = pd.DatetimeIndex(x["delivery_date"]).tz_localize(AUCTION_TZ).tz_convert("UTC")
     price = {n: take(x["price"], start - pd.Timedelta(hours=n), x.index) for n in (1, 2, 3, 4)}
@@ -188,6 +189,7 @@ def add_end_of_day_before(x, src, cfg):
     published = src["price"].set_index("valid_time")["publish_time"]
     x["pub_last_price"] = take(published, start - pd.Timedelta(hours=1), x.index)
     x["last_price"] = price[1]
+    x["last_cost"] = cost[1]
     x["hours_in"] = ((x.index - start) / pd.Timedelta(hours=1)).astype(int)
 
     early = x["hours_in"] < cfg["last_price_hours"]

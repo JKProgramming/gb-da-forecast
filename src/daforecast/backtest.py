@@ -8,7 +8,7 @@ import pandas as pd
 from .anomaly import anomaly_features, fit_norms
 from .config import first_test_day
 from .features import complete_days
-from .models import average, blend
+from .models import average, blend, night_mix
 from .neighbours import neighbour_forecast
 from .nightpath import fit_night_path, night_features
 
@@ -32,13 +32,14 @@ def backtest_days(features, cfg):
     return data
 
 
-def run_backtest(features, cfg, models, averages=None, blends=None):
+def run_backtest(features, cfg, models, averages=None, blends=None, night_mixes=None):
     """Run every model over the test window.
 
     `models` maps a name to a function returning a fresh, unfitted model. `averages` maps a name to the
     models averaged under it, so nothing is fitted twice. `blends` maps a name to (main, other, weight),
-    made after the averages. Returns one row per model and delivery hour: model, p10, p50, p90, actual,
-    delivery_date and hour.
+    made after the averages. `night_mixes` maps a name to (main, other): `other` mixed into the first hours
+    of each day of `main`, made last. Returns one row per model and delivery hour: model, p10, p50, p90,
+    actual, delivery_date and hour.
     """
     data = backtest_days(features, cfg)
     day = data["delivery_date"]
@@ -58,6 +59,8 @@ def run_backtest(features, cfg, models, averages=None, blends=None):
                 forecasts[name] = average([forecasts[part] for part in parts])
             for name, (main, other, weight) in (blends or {}).items():
                 forecasts[name] = blend(forecasts[main], forecasts[other], weight)
+            for name, (main, other) in (night_mixes or {}).items():
+                forecasts[name] = night_mix(forecasts[main], forecasts[other], test, cfg)
             for name, pred in forecasts.items():
                 pred["model"] = name
                 pred["actual"] = test["price"]

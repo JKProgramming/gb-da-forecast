@@ -102,5 +102,12 @@ extra_trees:                 # used only when extra_trees_weight is above 0
   min_samples_leaf: 5
   max_features: 0.5          # share of the inputs tried at each split
 
+matched_days:                # models/matched.py: past days matched on wind share, solar share and the last price
+                             # of the day before
+  neighbours: 10             # past days each forecast day is matched to
+  fade_hours: 4              # how fast the step from the last price of the day before fades into the matched profile
+night_mix_weight: 0.25       # share of the matched days in the P50 of the first hours of each delivery day. 0 = off
+night_mix_hours: 4           # how many hours that is, counted from the start of the delivery day (23:00 UK)
+
 similar_days:
   neighbours: 15             # past days each forecast day is matched to. Picked on the 16 weeks before the test window
