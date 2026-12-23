@@ -1,0 +1,14 @@
+# the exact versions the README numbers were produced with (Python 3.12)
+pandas==2.2.3
+numpy==2.1.1
+pyarrow==18.1.0
+requests==2.32.5
+PyYAML==6.0.2
+scikit-learn==1.6.0
+lightgbm==4.7.0
+scipy==1.14.1
+matplotlib==3.9.2
+pytest==9.2.0
+jupyterlab==4.3.4
+nbconvert==7.16.4
+ipykernel==6.29.5

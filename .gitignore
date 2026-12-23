@@ -1,0 +1,14 @@
+# downloaded data is rebuilt by `daforecast fetch`; it is not committed
+data/cache/
+# rebuilt by `daforecast backtest` and `daforecast predict`; the charts shown in the README are copied to docs/
+outputs/
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+.venv/
+# never commit licensed prices or keys
+data/epex*.csv
+data/fuel_prices*.csv
+.env
+.DS_Store

@@ -1,0 +1,102 @@
+# All settings for the forecast. Every number that is an assumption, not data, lives here.
+
+# ---- target -----------------------------------------------------------------
+target_source: n2ex          # "n2ex" = NESO Data Portal (open). "csv" = your own file, e.g. a licensed EPEX feed
+target_csv: data/epex_da_hourly.csv   # used only when target_source is "csv"; columns: valid_time_utc, price
+target_mode: ratio           # target of the Lasso and of a single tree model: "ratio" = price / clean_ref,
+                             # "change" = that ratio minus yesterday's, "level" = the price itself
+
+# ---- timing -----------------------------------------------------------------
+cutoff_local: "09:10"        # Europe/London, on the day before delivery. The auction gate is 09:20
+history_start: "2024-01-01"
+test_months: 9               # the last 9 months are the walk-forward test window
+test_start: ""               # or a fixed first day: "2025-03-23" is the 21-month run in the README, about 25 minutes
+test_end: "2026-12-22"       # last delivery day of the backtest, fixed so the README numbers reproduce. Empty = newest day
+train_window_days: 730       # rolling
+refit_every_days: 7
+quantiles: [0.1, 0.5, 0.9]
+
+# ---- fuel and stack assumptions (see README, "Assumptions") --------------------
+fuel_csv:                    # optional: your own settlement prices, e.g. data/fuel_prices.csv (date, gas_p_therm and/or uka_gbp_t)
+uka_gbp_t: 50.0              # UK allowance price, GBP/tCO2. ASSUMED flat: no open daily series. fuel_csv replaces it
+carbon_price_support: 18.0   # GBP/tCO2
+emission_factor: 0.184       # tCO2 per MWh thermal of gas
+vom: 2.0                     # GBP/MWh variable operating cost
+ref_efficiency: 0.50         # efficiency of the reference CCGT behind clean_ref
+efficiency_best: 0.57        # the first CCGT on the stack (utilisation 0)
+efficiency_worst: 0.45       # the last CCGT on the stack (utilisation 1)
+surplus_below: 0.05          # utilisation under this = surplus regime
+scarcity_above: 0.95         # utilisation over this = scarcity regime
+ccgt_avail_lookback_days: 28 # available CCGT = highest CCGT output seen in this many days
+
+# ---- recent pricing: what hours like this one cleared at lately (features.add_recent_pricing) --
+recent_days: 14              # delivery days looked back over
+recent_hours: 12             # the hours closest in residual demand whose prices are taken
+
+# ---- renewable anomaly --------------------------------------------------------
+gb_weight: 0.7               # GB share in the combined GB + Europe anomaly
+eu_wind_weight: 0.6          # wind share in Europe's wind + solar load-factor mix
+heating_base_temp: 15.5      # deg C. Below this, each degree counts as one degree of heating need
+
+# ---- the neighbours' day-ahead prices (energy-charts, EUR/MWh) --------------------
+eur_gbp: 0.86                # GBP per EUR. ASSUMED flat. The prices only go in as ratios, so a few per cent of drift matters little
+neighbour_trees: 400         # size of the small model that forecasts the neighbours' price (neighbours.py)
+
+# ---- interconnector capacity auctions (ENTSO-E Transparency Platform, needs a free key) ----------
+capacity_auctions: false     # true adds the prices paid in this morning's capacity auctions as inputs of the tree
+                             # models. Needs ENTSOE_TOKEN in the environment or in .env. false = no key needed
+capacity_result_time:        # UK time on the day before delivery by which each cable's result is public.
+  "BritNed": "08:30"         # A cable is used only if this is at or before cutoff_local. At 09:10 all six are
+  "Nemo": "08:45"            # in, IFA and IFA2 exactly at the cut-off. At 09:00 the three French cables would
+  "Viking": "08:55"          # be left out. The times are the cables' own auction timetables, not measured
+                             # times of when ENTSO-E shows each result (README, "Assumptions and limits")
+  "ElecLink": "09:05"
+  "IFA": "09:10"
+  "IFA2": "09:10"
+
+# ---- weather (Open-Meteo). Forecasts issued 48 h before the hour they describe --
+weather_lead: previous_day2
+# country codes are quoted because YAML reads a bare NO as false
+country_weights:             # rough weight of each neighbour on GB prices (interconnector MW, Germany via coupling)
+  "FR": 0.40
+  "NL": 0.10
+  "BE": 0.10
+  "DE": 0.12
+  "DK": 0.14
+  "NO": 0.14
+temperature_points:          # [lat, lon] of large cities; the country temperature is their plain mean
+  "GB": [[51.51, -0.13], [52.48, -1.90], [53.48, -2.24], [55.86, -4.25]]
+  "FR": [[48.86, 2.35], [45.76, 4.84], [43.30, 5.37], [50.63, 3.06]]
+  "NL": [[52.37, 4.90], [51.92, 4.48]]
+  "BE": [[50.85, 4.35], [51.22, 4.40]]
+  "DE": [[52.52, 13.40], [53.55, 9.99], [50.94, 6.96], [48.14, 11.58]]
+  "DK": [[55.68, 12.57], [56.16, 10.20]]
+  "NO": [[59.91, 10.75], [58.97, 5.73]]
+renewable_points:            # [lat, lon] where wind and solar are built
+  "FR": [[48.20, -3.00], [50.00, 2.80], [43.60, 2.50]]
+  "NL": [[52.90, 4.40], [52.50, 5.50]]
+  "BE": [[51.50, 2.90], [50.50, 4.50]]
+  "DE": [[54.30, 8.00], [53.00, 11.50], [49.00, 11.00]]
+  "DK": [[56.00, 8.20], [55.50, 7.50]]
+  "NO": [[58.50, 6.50]]
+
+# ---- model ----------------------------------------------------------------------
+gbm:
+  learning_rate: 0.05
+  num_leaves: 15
+  min_child_samples: 40
+  subsample: 0.8
+  colsample_bytree: 0.8
+  max_rounds: 1500
+  early_stopping_rounds: 50
+  early_stopping_days: 60    # the most recent days of each training window, held back to pick the number of trees
+
+extra_trees_weight: 0.0      # 0 = off, the default. 0.25 mixes a pooled Extra-Trees model into the main forecast at that
+                             # weight (75% boosted trees, 25% Extra-Trees). The README section "A second kind of tree" says where 0.25 comes from
+extra_trees:                 # used only when extra_trees_weight is above 0
+  trees: 500
+  min_samples_leaf: 5
+  max_features: 0.5          # share of the inputs tried at each split
+
+similar_days:
+  neighbours: 15             # past days each forecast day is matched to. Picked on the 16 weeks before the test window
