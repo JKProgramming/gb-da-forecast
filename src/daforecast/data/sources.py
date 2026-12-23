@@ -24,7 +24,8 @@ def load_sources(cfg, end=None, refresh=False):
 
     The first call downloads about three years (about 15 minutes, mostly the NESO one-request-a-second limit);
     later calls fetch only the new days. `refresh` downloads the last few days again, which a live forecast
-    needs because this morning's runs were not there when the cache was last filled."""
+    needs because this morning's runs were not there when the cache was last filled. A source that cannot be
+    reached is read from the cache as it stands, with a warning."""
     start = pd.Timestamp(cfg["history_start"])
     if end is None:
         end = pd.Timestamp.now().normalize() + pd.Timedelta(days=1)

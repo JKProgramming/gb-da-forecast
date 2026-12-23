@@ -23,13 +23,13 @@ FEED_MAX_AGE = {
 
 
 def stale_feeds(rows, cutoff):
-    """Names of the feeds that are missing or older than expected at the cut-off."""
+    """Names of the feeds that are missing for any hour of the day or older than expected at the cut-off."""
     stale = []
     for name, (col, max_age_hours) in FEED_MAX_AGE.items():
         if col not in rows:
             continue
         newest = rows[col].max()
-        if pd.isna(newest) or (cutoff - newest) > pd.Timedelta(hours=max_age_hours):
+        if rows[col].isna().any() or (cutoff - newest) > pd.Timedelta(hours=max_age_hours):
             stale.append(name)
     return stale
 
@@ -49,7 +49,8 @@ def predict_day(day, cfg, src=None):
     Trains on the train_window_days before `day` (under a minute). The band is the mean of two tree
     models, one on the price over fuel cost and one on its change from yesterday. Inputs are what was
     public at the cut-off, so a past day gives the forecast made then. A late feed does not stop the
-    run: the last run of it is used and a warning names it.
+    run: the last run of it is used and a warning names it. Nor does a download that fails: the copy
+    in data/cache is used. The demand run and yesterday's auction result must be there.
     """
     day = pd.Timestamp(day).normalize()
     if src is None:

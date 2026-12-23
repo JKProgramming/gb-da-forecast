@@ -50,7 +50,7 @@ source .venv/bin/activate              # Windows: .venv\Scripts\activate
 pip install -r requirements.txt        # the exact versions I ran
 pip install -e . --no-deps
 
-pytest                                 # 91 tests, no internet needed, about twenty seconds
+pytest                                 # 97 tests, no internet needed, about twenty seconds
 daforecast fetch                       # downloads three years of inputs into data/cache
 daforecast backtest                    # trains and scores every model, writes outputs/
 daforecast predict --date 2026-12-23   # the forecast for one delivery day
@@ -79,6 +79,8 @@ How long things take:
 | `daforecast predict` | about a minute and a quarter | The same refresh, then one retrain |
 
 `predict` is meant to be run at 09:10 UK time on the day before delivery, which is the cut-off. The day-ahead demand forecast is published at 08:45, and without it the command stops and says so. A run started earlier uses what is out by then, and one started later still ignores anything published after 09:10. A run takes about 20 seconds once the data is downloaded (timed on my laptop). The refresh before it adds about a minute (a rehearsal of the whole command on the evening of 22 December took 72 seconds, and 131 seconds with the capacity switch on while the machine was busy with other work; I have not timed it at 09:10 on a live morning), so it should be ready before the 09:20 gate, but ten minutes is not a long time to look at a forecast and place an order. For a past date it rebuilds the forecast that would have been made that morning.
+
+If a source is down or is limiting requests when `predict` refreshes the data, the command prints a warning that names it and carries on with the copy already in `data/cache`. A feed that then does not reach the end of the delivery day gets a second warning. The forecast still needs the morning's demand run and yesterday's auction result, and stops without them. `backtest` and `fetch` fall back in the same way. A first download that fails still stops, because there is nothing to fall back on.
 
 ## What it does
 
@@ -606,7 +608,7 @@ src/daforecast/
     predict.py              one delivery day, live or past
     checks.py               clock checks and the neighbours table, on the real data
     cli.py                  daforecast fetch | backtest | predict | compare
-tests/                      91 tests on made-up data: leakage, clock changes, stack, fuel, models, capacity, report
+tests/                      97 tests on made-up data: leakage, clock changes, stack, fuel, models, capacity, report, failed downloads
 notebooks/walkthrough.ipynb the walk through, with outputs
 notebooks/walkthrough.html  the same walk through as a page, for reading without Jupyter
 tools/make_fuel_csv.py      builds a fuel price file from your own downloads
@@ -615,7 +617,7 @@ docs/                       charts and the two results tables shown above
 
 ## Tests
 
-`pytest` runs 91 tests in about twenty seconds without touching the internet. They run on a small made-up data set in the same shape as the real sources. Every forecast feed in it has an extra run, published after the cut-off, that carries the value 99,999. If that value ever reaches a feature, a test fails.
+`pytest` runs 97 tests in about twenty seconds without touching the internet. They run on a small made-up data set in the same shape as the real sources. Every forecast feed in it has an extra run, published after the cut-off, that carries the value 99,999. If that value ever reaches a feature, a test fails.
 
 - **Leakage:** a late revision is ignored, the latest run before the cut-off wins, the audit catches a late input, the neighbours' prices used are yesterday's, recent pricing reads only earlier delivery days, and the features for a day do not change when everything after its cut-off is scrambled.
 - **Clock changes:** delivery days have 23, 24 and 25 hours in the right places, look-backs land on the same clock hour of the previous day, and a plain 24-hour shift is shown to leak on the 25-hour day.
@@ -623,3 +625,4 @@ docs/                       charts and the two results tables shown above
 - **Capacity auctions:** an hour ENTSO-E leaves out repeats the one before, a 25-hour day is read whole, the key is never quoted in an error, at a 09:00 cut-off only the three early cables reach the features and at 09:10 all six do, the default cut-off is 09:10, a run published at 09:05 is used and one at 09:11 is not, the capacity inputs for a day do not change when everything after its cut-off is scrambled, the trees see them only when the switch is on, and a missing cable is counted.
 - **Fuel and models:** your own price file replaces only the columns it has, every model returns one row per hour, the band widening puts the right share of prices inside and the band stays in order, each target scaling undoes itself, the Extra-Trees blend moves P50 by its weight and keeps the band (and is off in `config.yaml`), similar days are the same kind of day, come from the past and cope with a hole in the data, and the neighbours' forecast for a training day never sees that day's price.
 - **Report:** the forecast text has one line per hour on 23, 24 and 25-hour days and never the same hour label twice; the compare text counts the hours inside the band and gets the sign of the miss right; the page for a day loads nothing from the web and carries every hour; the score table and the backtest page explain every column, and the day-by-day table has one row and one small chart for each day, newest first.
+- **Failed downloads:** a refresh that fails, or that gets an answer with no data in it, falls back to the file already downloaded and says so, without moving the record of what the file covers; a first download that fails stops the run; a dead connection is reported by its address and kind; and a feed that stops part-way through the delivery day is named in a warning.

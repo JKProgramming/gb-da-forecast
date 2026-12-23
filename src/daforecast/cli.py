@@ -136,7 +136,7 @@ def main(argv=None):
 
     if args.command == "fetch":
         load_sources(cfg, refresh=True)
-        print("data is in data/cache")
+        print("done: data/cache is up to date, apart from any source named in a warning above")
         return
     try:
         if args.command == "backtest":
