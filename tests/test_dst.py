@@ -57,6 +57,7 @@ def test_features_on_the_clock_change_days(autumn, spring):
         assert len(rows) == n_hours
         assert (rows["is_clock_change"] == 1).all()
         assert rows[["price_lag_1d", "price_lag_2d", "price_lag_7d", "ratio_lag_1d"]].notna().all().all()
+        assert rows[["last_ratio", "last3_ratio", "last_gap", "evening_drop"]].iloc[:6].notna().all().all()
         day_after = x[x["delivery_date"] == pd.Timestamp(day) + pd.Timedelta(days=1)]
         assert len(day_after) == 24 and (day_after["is_clock_change"] == 0).all()
         assert day_after["price_lag_1d"].notna().all()

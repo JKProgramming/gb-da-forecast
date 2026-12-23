@@ -8,9 +8,10 @@ import pandas as pd
 
 from .data.entsoe import COUNTRY
 from .stack import stack_features
-from .timeutil import UK_TZ, cutoff_for, delivery_date, delivery_hours, same_hour_days_ago
+from .timeutil import AUCTION_TZ, UK_TZ, cutoff_for, delivery_date, delivery_hours, same_hour_days_ago
 
-# what the models see; the anomaly columns and the neighbours' price forecast are added later, because both are fitted
+# what the models see; the anomaly columns, the night trend and the neighbours' price forecast are added later,
+# because all three are fitted
 FEATURES = [
     # GB balance
     "demand", "wind", "emb_wind", "emb_solar", "residual_demand", "residual_rank", "wind_share",
@@ -23,6 +24,7 @@ FEATURES = [
     # price history
     "price_lag_1d", "price_lag_2d", "price_lag_7d", "price_d1_mean", "price_d1_min", "price_d1_max",
     "ratio_lag_1d", "recent_ratio", "recent_gap",
+    "last_ratio", "last3_ratio", "last_gap", "evening_drop",
     # the neighbours' prices
     "eu_ratio_lag_1d", "fr_ratio_lag_1d", "gb_premium_lag_1d", "eu_ratio_d1_mean",
     # calendar
@@ -152,8 +154,9 @@ def add_weather(x, src, cfg):
     return x
 
 
-def add_price_history(x, src):
-    """Prices of auctions already run: same clock hour 1, 2 and 7 days back, and D-1 mean, min and max."""
+def add_price_history(x, src, cfg):
+    """Prices of auctions already run: same clock hour 1, 2 and 7 days back, D-1 mean, min and max, and the
+    end of D-1, which is next to the first hours of the day being forecast."""
     for days in (1, 2, 7):
         x[f"price_lag_{days}d"] = take(x["price"], same_hour_days_ago(x.index, days), x.index)
     day_before = same_hour_days_ago(x.index, 1)
@@ -164,6 +167,34 @@ def add_price_history(x, src):
     previous_day = x["delivery_date"] - pd.Timedelta(days=1)
     for stat in ("mean", "min", "max"):
         x[f"price_d1_{stat}"] = previous_day.map(day_stats[stat])
+    return add_end_of_day_before(x, src, cfg)
+
+
+def add_end_of_day_before(x, src, cfg):
+    """The last hours of D-1, all cleared the morning before the cut-off. The same hour yesterday is a full day
+    away from the first hours of D; these are the hours just before them.
+
+    last_ratio is the final hour's price over its fuel cost, last3_ratio the same for the final three hours,
+    last_gap how far the final hour sits from the same hour yesterday, and evening_drop how much the price
+    fell over the final three hours. They are filled for the first last_price_hours hours of D and empty
+    after that, where they no longer say anything the other inputs do not.
+
+    last_price (the final hour, GBP/MWh) and hours_in (hours since D started) are kept for the night trend
+    in nightpath.py. They are not model inputs themselves.
+    """
+    start = pd.DatetimeIndex(x["delivery_date"]).tz_localize(AUCTION_TZ).tz_convert("UTC")
+    price = {n: take(x["price"], start - pd.Timedelta(hours=n), x.index) for n in (1, 2, 3, 4)}
+    cost = {n: take(x["clean_ref"], start - pd.Timedelta(hours=n), x.index) for n in (1, 2, 3)}
+    published = src["price"].set_index("valid_time")["publish_time"]
+    x["pub_last_price"] = take(published, start - pd.Timedelta(hours=1), x.index)
+    x["last_price"] = price[1]
+    x["hours_in"] = ((x.index - start) / pd.Timedelta(hours=1)).astype(int)
+
+    early = x["hours_in"] < cfg["last_price_hours"]
+    x["last_ratio"] = (price[1] / cost[1]).where(early)
+    x["last3_ratio"] = ((price[1] + price[2] + price[3]) / (cost[1] + cost[2] + cost[3])).where(early)
+    x["last_gap"] = x["last_ratio"] - x["ratio_lag_1d"]
+    x["evening_drop"] = ((price[4] - price[1]) / cost[1]).where(early)
     return x
 
 
@@ -304,7 +335,7 @@ def build_features(src, cfg):
     x = add_fuel(x, src)
     x = add_stack(x, src, cfg)
     x = add_weather(x, src, cfg)
-    x = add_price_history(x, src)
+    x = add_price_history(x, src, cfg)
     x = add_recent_pricing(x, cfg)
     x = add_neighbour_prices(x, src, cfg)
     if cfg.get("capacity_auctions"):

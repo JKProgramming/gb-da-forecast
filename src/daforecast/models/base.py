@@ -2,8 +2,9 @@
 from ..anomaly import ANOMALY_FEATURES
 from ..features import FEATURES
 from ..neighbours import NEIGHBOUR_FEATURES
+from ..nightpath import NIGHT_FEATURES
 
-NUMERIC = FEATURES + ANOMALY_FEATURES + NEIGHBOUR_FEATURES
+NUMERIC = FEATURES + ANOMALY_FEATURES + NIGHT_FEATURES + NEIGHBOUR_FEATURES
 REGIMES = ["surplus", "gas", "scarcity"]
 MAIN_TARGETS = ["ratio", "change"]      # the main forecast is the mean of the trees fitted to these two
 

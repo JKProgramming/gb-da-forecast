@@ -33,6 +33,10 @@ ccgt_avail_lookback_days: 28 # available CCGT = highest CCGT output seen in this
 recent_days: 14              # delivery days looked back over
 recent_hours: 12             # the hours closest in residual demand whose prices are taken
 
+# ---- the end of the day before (features.add_end_of_day_before, nightpath.py) ------
+last_price_hours: 6          # the first hours of the delivery day that are given the last prices of the day before
+night_path_hours: 8          # the first hours of the delivery day covered by the night trend (nightpath.py)
+
 # ---- renewable anomaly --------------------------------------------------------
 gb_weight: 0.7               # GB share in the combined GB + Europe anomaly
 eu_wind_weight: 0.6          # wind share in Europe's wind + solar load-factor mix

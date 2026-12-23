@@ -20,6 +20,8 @@ MAE and bias are in GBP/MWh. "vs naive" is MAE divided by the naive model's MAE.
 
 This table and the analyses below were made with the 09:00 cut-off. At the 09:10 cut-off, which is the default now, the main model scores an MAE of 11.94 on the same 274 days, with no other row moving by more than 0.3 (`gbm_ratio` 12.02, `gbm_change` 12.99, `gbm_level` 13.74, `lasso` 14.56, `similar_days` and `naive` unchanged). Why it moves at all is under [The cut-off](#the-cut-off).
 
+On the last day I added five inputs for the start of the delivery day: the last prices of the day before, for the first six hours, and a night trend from them, for the first eight ([The end of the day before](#the-end-of-the-day-before)). With them the main model scores an MAE of 11.61 on the same 274 days at the 09:10 cut-off, against 11.94 without them (0.41 of naive, bias -0.44, rank 0.90, coverage 0.81). That is what `daforecast backtest` gives now, and every row is in [docs/results_latest.csv](docs/results_latest.csv). The other tables and charts in this README, and the notebook's outputs, were made before those five inputs went in.
+
 Nine months is a short window. My history starts in January 2024 and each fit uses two years, so every fit has its full 730 days only from January 2026. As a check I started the same backtest a year earlier, on 23 March 2025, with 15 months of training at first. At the 09:10 cut-off, over 638 delivery days:
 
 | Model | MAE | vs naive | Bias | Rank | Top/bottom 3 | Spread error | Coverage |
@@ -50,7 +52,7 @@ source .venv/bin/activate              # Windows: .venv\Scripts\activate
 pip install -r requirements.txt        # the exact versions I ran
 pip install -e . --no-deps
 
-pytest                                 # 97 tests, no internet needed, about twenty seconds
+pytest                                 # 106 tests, no internet needed, about twenty seconds
 daforecast fetch                       # downloads three years of inputs into data/cache
 daforecast backtest                    # trains and scores every model, writes outputs/
 daforecast predict --date 2026-12-23   # the forecast for one delivery day
@@ -131,7 +133,7 @@ Every published feed carries the publish time of the data behind it in a `pub_*`
 
 ### The features
 
-52 inputs in seven groups. The lists are `FEATURES` in [features.py](src/daforecast/features.py), `ANOMALY_FEATURES` in [anomaly.py](src/daforecast/anomaly.py) and `NEIGHBOUR_FEATURES` in [neighbours.py](src/daforecast/neighbours.py).
+57 inputs in seven groups. The lists are `FEATURES` in [features.py](src/daforecast/features.py), `ANOMALY_FEATURES` in [anomaly.py](src/daforecast/anomaly.py), `NIGHT_FEATURES` in [nightpath.py](src/daforecast/nightpath.py) and `NEIGHBOUR_FEATURES` in [neighbours.py](src/daforecast/neighbours.py).
 
 | Group | Inputs |
 |---|---|
@@ -139,7 +141,7 @@ Every published feed carries the publish time of the data behind it in a `pub_*`
 | Fuel and stack | gas, carbon, clean cost of a reference CCGT, nuclear, must-run and imports from two days back, available CCGT, CCGT needed, utilisation, marginal cost, regime |
 | Renewable anomaly | GB, neighbours' and combined anomaly, its range over the day, the evening-peak mean, the midday solar anomaly, "cold and still next door" |
 | Weather | GB, French and neighbours' temperature, the neighbours' heating need, their wind and solar load factors |
-| GB price history | the same hour 1, 2 and 7 days back, yesterday's mean, minimum and maximum, yesterday's price over fuel cost, and what hours with this much residual demand cleared at over the last 14 days (`recent_ratio`, `recent_gap`) |
+| GB price history | the same hour 1, 2 and 7 days back, yesterday's mean, minimum and maximum, yesterday's price over fuel cost, what hours with this much residual demand cleared at over the last 14 days (`recent_ratio`, `recent_gap`), and for the first hours of the day the last prices of the day before and the night trend from them (`last_ratio`, `last3_ratio`, `last_gap`, `evening_drop`, `night_anchor`) |
 | Neighbours' prices | yesterday's price over fuel cost for the six neighbours together and for France, its daily mean, GB's premium over them, and the forecast of their price for the delivery day with its change from yesterday |
 | Calendar | hour, weekday, month, bank holiday, clock-change day |
 
@@ -273,6 +275,59 @@ On the full backtest the two inputs took the main model's error from 12.32 to 11
 
 Lean is the mean of forecast minus actual, GBP/MWh. Every group is defined by something known at the cut-off. The error fell in all four. The lean fell by about a fifth where the system is tight, and hardly at all in daytime surplus hours and on Saturdays: the model is still GBP 8 to 9 too high there.
 
+### The end of the day before
+
+The delivery day runs from 23:00 to 23:00 UK time. Its first hour starts when the last hour of the day before ends, and that day's auction cleared the morning before the cut-off, so its prices are known. Until the last day of this work the model did not look at them. For the 23:00 hour it had the price of 23:00 a full day earlier, and yesterday's mean, minimum and maximum. Over 982 nights the 23:00 price has a correlation of 0.95 with the hour before it and 0.71 with the same hour a day earlier.
+
+I found the gap from a miss. Delivery on 24 December 2026 was a very windy day after a day at GBP 120 to 150/MWh. The day before ended at GBP 40, the forecast for the next hour was 100, and it cleared at 17.
+
+```
+last hour     = the final hour of the day before (22:00 to 23:00 UK), cleared in yesterday's auction
+
+for the first 6 hours of the delivery day (last_price_hours):
+    last_ratio    = price of the last hour / its clean_ref
+    last3_ratio   = the same for the final three hours taken together
+    last_gap      = last_ratio - ratio_lag_1d        (where the day before ended against this hour a day back)
+    evening_drop  = (price four hours before the day starts - price of the last hour) / clean_ref
+
+for the first 8 hours (night_path_hours), the night trend:
+    wind band     = (transmission + embedded wind forecast) / demand forecast for the hour,
+                    in four bands: under 40%, 40 to 70%, 70 to 90%, above 90%
+    usual move    = the median of (price - price of the last hour) for that band and hour of the night,
+                    over the training window only (a band seen on under 20 nights takes the move of all bands)
+    night_anchor  = (price of the last hour + usual move) / clean_ref
+```
+
+On a windy night the price keeps falling from where the evening ended, and by more the windier it is. The usual move over the 730 days before 24 December 2026, in GBP/MWh from the last hour of the day before:
+
+| Wind share of demand | 23:00 | 01:00 | 03:00 | 05:00 |
+|---|---|---|---|---|
+| under 40% | -2.5 | -8.2 | -12.2 | -6.6 |
+| 40 to 70% | -2.4 | -7.5 | -10.6 | -1.9 |
+| 70 to 90% | -6.6 | -10.7 | -13.8 | -9.7 |
+| above 90% | -11.0 | -18.0 | -26.1 | -17.3 |
+
+The table is fitted, so [`fitted_inputs`](src/daforecast/backtest.py) makes it from the training window only, with the seasonal norms and the neighbours' forecast. The four last-price inputs are plain look-backs, and their publish time is audited against the cut-off like every other feed.
+
+**Why only the first hours.** Given to every hour of the day, the last prices passed the mark on the 240 choosing days (10.54 to 10.32, t = -1.7) and then failed the held-back check (11.80 to 11.86): the night improved and midday got worse. So they are filled for the first six hours and left empty after that.
+
+**How it was tested.** The same pass mark as the other last-day ideas: the error must fall with a paired-by-day t of -1.5 or lower. The trial runs are at the 09:00 cut-off and the package runs at 09:10.
+
+| Test | Days | Before | After | t |
+|---|---|---|---|---|
+| Last prices for the first six hours, trial runs | the 240 choosing days | 10.54 | 10.27 | -3.5, better in all three samples |
+| The same, package code | 252 days from 23 March to 29 November 2025 | 7.05 | 6.94 | -2.9 |
+| The night trend on top, package code | the same 252 days | 6.94 | 6.86 | -2.3 |
+| Last prices for every hour plus the night trend, trial runs | the 240 choosing days | 10.54 | 10.15 | -2.7, better in all three samples |
+| The same | the last third (90 days) | 11.80 | 11.45 | -2.1 |
+| Both as built in, package code | the nine-month backtest, 274 days | 11.94 | 11.61 | -3.6, better on 59% of the days |
+
+The 252 days of 2025 are the cleanest test here. They come before the first choosing day and I had not used them to choose anything. I used them for the six-hour version because the held-back days had already judged the every-hour version. The nine-month backtest contains the choosing days and the last third, so its gain is partly on days that helped pick the idea. Nearly all of it comes from the last prices: with those alone it scores 11.59, and the night trend leaves the nine months level (t = +0.3).
+
+The gain is at night. On the 2025 days the error in the hours from 23:00 to 06:59 went from 6.26 without either to 5.84 with the last prices and 5.77 with the night trend as well. The night trend is the weaker of the two. In those hours its own share is inside noise (t = -1.1 on the 2025 days, -1.3 on the nine months). It stays in because it passed the mark on all hours, in the trial runs and on the 2025 days, and it does no harm.
+
+**What it does not fix.** For 24 December (run after the result, from inputs as they stood at the cut-off, and one day only) the forecast for the 23:00 hour went from 100 to 70, against a result of 17, and the average miss over the first six hours from 68 to 35. The trees shrink a step that large: the night trend's own figure for 23:00 was 29. From 05:00 to 13:00 the forecast is still GBP 33 to 47 too high. Nothing known at the cut-off pointed down for that morning: residual demand was no lower than on the day before, and the day before had cleared at about the cost of gas.
+
 ### The target
 
 The tree models do not learn the price. They learn the price divided by `clean_ref`, the clean cost of a 50% efficient CCGT, and multiply back afterwards. When gas doubles, the target barely moves, so the trees never have to predict a price level they have not seen. Gas went from about GBP 29/MWh in 2024 to GBP 49 in 2026, so this matters here.
@@ -306,6 +361,7 @@ The table is for the default setting. With `extra_trees_weight` above 0, `gbm` b
 | Main feature | Residual demand turned into a position on the gas stack, with price over fuel cost as the target | This is how the market clears: demand net of renewables decides which plant is marginal, and gas decides what that plant costs |
 | Neighbours | Their weather, yesterday's prices and a forecast of tomorrow's | GB prices are tied to the continent through the cables, and the continental result is not known at the GB gate. Together these were the largest gain of anything I tried |
 | Recent pricing | What hours with the same residual demand cleared at over the last 14 days, as an input | The discount in surplus hours and the premium in tight ones drift from month to month, and two years of training averages over that. It was the one idea that held up out of those I tried for pricing parts of the day differently |
+| The end of the day before | The last prices of the day before and a night trend from them, for the first hours of the delivery day only | The day starts one hour after the last price already known, and the same hour yesterday is a full day away. Given to every hour the last prices made midday worse on the held-back check |
 | Capacity auctions | An optional switch, off by default | The results of three cables' morning auctions take the error from 11.86 to 11.05 (all six at 09:10: 10.45 against 11.94), but they need a key, and I have not proven that ENTSO-E shows them by the time in `capacity_result_time` every day |
 | Second kind of tree | An optional switch, off by default: 25% Extra-Trees in the main forecast | It lowered the error on the 240 days I chose on and on a held-back check, by about 2%. I tried it after the other analyses were done, and every other number here is without it |
 | Model | Gradient-boosted trees, quantile loss, two targets averaged | The price behaves differently in surplus, gas and scarcity hours. Trees pick that up, cope with gaps in the inputs, and give a band. The second target is there for spike days |
@@ -614,7 +670,7 @@ The gain I would rely on is the one on the weeks that played no part in picking 
 
 ## Conclusion, and what I want to look at next
 
-The forecast does what the brief asks: 24 hourly prices with a band, made ten minutes before the gate, from open data, with one command. Over nine months of walk-forward testing its P50 is out by GBP 11.94/MWh on average against the N2EX price, which is 42% of the naive forecast's error. It puts the hours of a day in the right order (rank correlation 0.90) and its P10 to P90 band holds 81% of prices against a target of 80%.
+The forecast does what the brief asks: 24 hourly prices with a band, made ten minutes before the gate, from open data, with one command. Over nine months of walk-forward testing its P50 is out by GBP 11.61/MWh on average against the N2EX price, which is 40% of the naive forecast's error (11.94 and 42% before the last day's inputs for the start of the day). It puts the hours of a day in the right order (rank correlation 0.90) and its P10 to P90 band holds 81% of prices against a target of 80%.
 
 Three things I took from building it:
 
@@ -647,6 +703,7 @@ src/daforecast/
     stack.py                CCGT utilisation, marginal cost, regime
     anomaly.py              renewable anomaly against seasonal norms, cold and still next door
     neighbours.py           the forecast of the neighbours' day-ahead price
+    nightpath.py            the night trend from the last price of the day before
     models/                 naive, similar days, lasso, gbm, extra-trees (optional), and the target scaling
     backtest.py             walk-forward loop
     metrics.py              accuracy, shape, band
@@ -655,19 +712,20 @@ src/daforecast/
     predict.py              one delivery day, live or past
     checks.py               clock checks and the neighbours table, on the real data
     cli.py                  daforecast fetch | backtest | predict | compare
-tests/                      97 tests on made-up data: leakage, clock changes, stack, fuel, models, capacity, report, failed downloads
+tests/                      106 tests on made-up data: leakage, clock changes, stack, fuel, models, night trend, capacity, report, failed downloads
 notebooks/walkthrough.ipynb the walk through, with outputs
 notebooks/walkthrough.html  the same walk through as a page, for reading without Jupyter
 tools/make_fuel_csv.py      builds a fuel price file from your own downloads
-docs/                       charts and the two results tables shown above
+docs/                       charts, the two results tables shown above and the latest scores
 ```
 
 ## Tests
 
-`pytest` runs 97 tests in about twenty seconds without touching the internet. They run on a small made-up data set in the same shape as the real sources. Every forecast feed in it has an extra run, published after the cut-off, that carries the value 99,999. If that value ever reaches a feature, a test fails.
+`pytest` runs 106 tests in about twenty seconds without touching the internet. They run on a small made-up data set in the same shape as the real sources. Every forecast feed in it has an extra run, published after the cut-off, that carries the value 99,999. If that value ever reaches a feature, a test fails.
 
-- **Leakage:** a late revision is ignored, the latest run before the cut-off wins, the audit catches a late input, the neighbours' prices used are yesterday's, recent pricing reads only earlier delivery days, and the features for a day do not change when everything after its cut-off is scrambled.
+- **Leakage:** a late revision is ignored, the latest run before the cut-off wins, the audit catches a late input, the neighbours' prices used are yesterday's, recent pricing reads only earlier delivery days, the last prices of the day before are the hour before the day starts and nothing later (on the clock-change days too), and the features for a day do not change when everything after its cut-off is scrambled.
 - **Clock changes:** delivery days have 23, 24 and 25 hours in the right places, look-backs land on the same clock hour of the previous day, and a plain 24-hour shift is shown to leak on the 25-hour day.
+- **Night trend:** the usual move is the median of its own wind band, a band seen on too few nights takes the move of all bands, the anchor is the last price plus the move over fuel cost, and it does not change when the prices being forecast do.
 - **Stack:** marginal cost rises with utilisation and with gas, the regimes sit where the config says, and two values are checked by hand.
 - **Capacity auctions:** an hour ENTSO-E leaves out repeats the one before, a 25-hour day is read whole, the key is never quoted in an error, at a 09:00 cut-off only the three early cables reach the features and at 09:10 all six do, the default cut-off is 09:10, a run published at 09:05 is used and one at 09:11 is not, the capacity inputs for a day do not change when everything after its cut-off is scrambled, the trees see them only when the switch is on, and a missing cable is counted.
 - **Fuel and models:** your own price file replaces only the columns it has, every model returns one row per hour, the band widening puts the right share of prices inside and the band stays in order, each target scaling undoes itself, the Extra-Trees blend moves P50 by its weight and keeps the band (and is off in `config.yaml`), similar days are the same kind of day, come from the past and cope with a hole in the data, and the neighbours' forecast for a training day never sees that day's price.

@@ -59,7 +59,7 @@ def test_every_feed_is_audited(autumn):
     src, x = autumn
     audited = {c for c in x.columns if c.startswith("pub_")}
     assert audited == {"pub_demand", "pub_wind", "pub_embedded", "pub_fuel", "pub_generation",
-                       "pub_weather", "pub_price", "pub_eu_price"}
+                       "pub_weather", "pub_price", "pub_last_price", "pub_eu_price"}
     check_no_leakage(x)     # does not raise
 
 
@@ -98,6 +98,28 @@ def test_features_do_not_change_when_the_future_does(season, day, cfg, request):
     hours = delivery_hours(day)
     pd.testing.assert_frame_equal(x.loc[hours, columns], wrecked.loc[hours, columns])
     assert x.loc[hours, "price"].ne(wrecked.loc[hours, "price"]).all()     # the scramble did reach that day's prices
+
+
+@pytest.mark.parametrize("season, day", [("autumn", "2025-10-21"), ("autumn", "2025-10-26"), ("autumn", "2025-10-27"),
+                                         ("spring", "2025-03-30"), ("spring", "2025-03-31")])
+def test_the_end_of_the_day_before_is_the_hour_before_the_day_starts(season, day, cfg, request):
+    src, x = request.getfixturevalue(season)
+    hours = delivery_hours(day)
+    early, rest = hours[:cfg["last_price_hours"]], hours[cfg["last_price_hours"]:]
+    last = hours[0] - pd.Timedelta(hours=1)
+    assert x.loc[last, "delivery_date"] == pd.Timestamp(day) - pd.Timedelta(days=1)
+    assert x.loc[early, "last_ratio"].to_numpy() == pytest.approx(x.loc[last, "price"] / x.loc[last, "clean_ref"])
+    three_hours = [last - pd.Timedelta(hours=n) for n in (0, 1, 2)]
+    expected = x.loc[three_hours, "price"].sum() / x.loc[three_hours, "clean_ref"].sum()
+    assert x.loc[early, "last3_ratio"].to_numpy() == pytest.approx(expected)
+    fall = x.loc[last - pd.Timedelta(hours=3), "price"] - x.loc[last, "price"]
+    assert x.loc[early, "evening_drop"].to_numpy() == pytest.approx(fall / x.loc[last, "clean_ref"])
+    gap = x.loc[early, "last_ratio"] - x.loc[early, "ratio_lag_1d"]
+    assert x.loc[early, "last_gap"].to_numpy() == pytest.approx(gap.to_numpy())
+    # only the first hours of the day get them
+    assert x.loc[rest, ["last_ratio", "last3_ratio", "last_gap", "evening_drop"]].isna().all().all()
+    # that auction cleared the morning before the cut-off
+    assert (x.loc[hours, "pub_last_price"] < x.loc[hours, "cutoff"]).all()
 
 
 def test_the_neighbours_prices_are_yesterdays(cfg, autumn):

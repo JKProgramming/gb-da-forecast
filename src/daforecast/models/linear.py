@@ -31,8 +31,9 @@ class LassoModel:
         y = to_target(train["price"], train, self.mode)
         for hour in sorted(train["hour"].unique()):
             rows = train["hour"] == hour
-            # fill gaps with the median, scale, then Lasso with its penalty picked on time-ordered folds
-            model = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
+            # fill gaps with the median, scale, then Lasso with its penalty picked on time-ordered folds.
+            # An input that is empty for this hour (the end-of-yesterday prices after the first hours) stays in as zeros
+            model = make_pipeline(SimpleImputer(strategy="median", keep_empty_features=True), StandardScaler(),
                                   LassoCV(cv=TimeSeriesSplit(4), n_alphas=30, max_iter=50000))
             self.by_hour[hour] = model.fit(inputs[rows], y[rows])
         return self

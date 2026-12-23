@@ -1,7 +1,7 @@
 """Walk-forward backtest: train on a rolling window, forecast the next block of days, move on.
 
-The two fitted inputs, the renewable anomaly and the neighbours' price forecast, are refitted on each
-training window, so every forecast uses only days before its own.
+The three fitted inputs, the renewable anomaly, the night trend and the neighbours' price forecast, are
+refitted on each training window, so every forecast uses only days before its own.
 """
 import pandas as pd
 
@@ -10,13 +10,17 @@ from .config import first_test_day
 from .features import complete_days
 from .models import average, blend
 from .neighbours import neighbour_forecast
+from .nightpath import fit_night_path, night_features
 
 
 def fitted_inputs(train, test, cfg):
     """Add the inputs that are fitted, using the training rows only: the renewable anomaly (seasonal
-    norms) and the forecast of the neighbours' price. Returns train and test."""
+    norms), the night trend (the usual move from the last price of the day before) and the forecast of
+    the neighbours' price. Returns train and test."""
     norms = fit_norms(train)
     train, test = anomaly_features(train, norms, cfg), anomaly_features(test, norms, cfg)
+    path = fit_night_path(train, cfg)
+    train, test = night_features(train, path, cfg), night_features(test, path, cfg)
     return neighbour_forecast(train, test, cfg)
 
 
